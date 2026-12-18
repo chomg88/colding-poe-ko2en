@@ -40,7 +40,6 @@ POE2 서판 시세 — 수집기.
 """
 import argparse, glob, gzip, json, os, random, socket, statistics, subprocess, sys, time
 import urllib.error, urllib.parse, urllib.request
-import waystone_prices as ws      # 경로석 구간표 — 같은 프로세스에서 섞어 돈다
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE) if os.path.basename(HERE) == "tools" else HERE
@@ -213,7 +212,7 @@ def query_for(mod, base, band):
 
 def sample(api, body, rates):
     """검색 한 번 + 상세 한 번. [본 시각, 매물 수, 값 낸 수, 최저, 중앙값, 검색id] 를
-    돌려준다. 경로석 수집(tools/waystone_prices.py)도 이 함수로 값을 낸다."""
+    돌려준다. tools/waystone_prices.py 의 --probe 도 이 함수를 빌려 쓴다."""
     league = urllib.parse.quote(api.league)
     s = api.call(f"/api/trade2/search/poe2/{league}", body, "search")
     ids, qid, total = s.get("result") or [], s.get("id", ""), s.get("total", 0)
@@ -379,8 +378,8 @@ def publish(files, push=True):
     """data 브랜치에 부모 없는 커밋 하나로 강제 푸시한다. 30분마다 쌓이면 안 되니
     기록을 남기지 않는다 — 사람이 이 브랜치에 커밋하지 않는다(DEPLOY.md).
 
-    files 는 {올릴 파일명: 문서} 다. 서판과 경로석을 한 트리에 같이 올린다 — 브랜치에
-    커밋 하나뿐이라, 한쪽만 올리면 다른 쪽이 트리에서 사라진다."""
+    files 는 {올릴 파일명: 문서} 다. 브랜치에 커밋 하나뿐이라 여기 안 담긴 파일은
+    트리에서 사라진다 — 경로석을 수집에서 뺄 때 waystone-prices.json 이 그렇게 빠졌다."""
     os.makedirs(STATE_DIR, exist_ok=True)
     paths = {}
     for fn, doc in files.items():
@@ -446,48 +445,27 @@ def seed_rates():
     return rates
 
 
-def seed_ways(league):
-    """경로석도 올라가 있는 값을 씨앗으로 받는다. 카탈로그가 없으니 리그만 맞으면 된다.
-
-    이걸 안 하면 새 기계의 첫 게시가 거의 빈 waystone-prices.json 으로 브랜치를 덮는다 —
-    두 파일을 한 트리에 같이 올리기 때문에, 한쪽이 비어 있어도 그대로 올라간다."""
-    try:
-        subprocess.run(["git", "fetch", "-q", "origin", BRANCH], cwd=ROOT, check=True,
-                       capture_output=True, text=True)
-        d = json.loads(subprocess.run(["git", "show", f"origin/{BRANCH}:waystone-prices.json"],
-                                      cwd=ROOT, check=True, capture_output=True, text=True).stdout)
-    except (subprocess.CalledProcessError, ValueError) as e:
-        print(f"  경로석 씨앗 없음 — 처음부터 모은다 ({str(e)[:50]})")
-        return {}
-    if d.get("league") != league:
-        print(f"  올라가 있는 경로석 값은 {d.get('league')} — 처음부터 모은다")
-        return {}
-    print(f"  올라가 있는 경로석 값 {len(d.get('b') or {})}키를 씨앗으로 받았다")
-    return d.get("b") or {}
-
-
 def load_state(league, name):
-    """→ (서판 값, 경로석 값). 경로석은 카탈로그가 없어 리그만 맞으면 이어서 쓴다."""
+    """→ 서판 값. 리그나 카탈로그가 바뀌었으면 버리고 처음부터 모은다."""
     try:
         with open(STATE, encoding="utf-8") as f:
             s = json.load(f)
-        if s.get("league") == league:
-            w = s.get("w") or seed_ways(league)
-            if s.get("catalog") == name:
-                return s.get("b") or {}, w
+        if s.get("league") != league:
+            print("  리그가 바뀌었다 — 값을 처음부터 다시 모은다")
+            return {}
+        if s.get("catalog") != name:
             print("  카탈로그가 바뀌었다 — 서판 값을 처음부터 다시 모은다")
-            return {}, w
-        print("  리그가 바뀌었다 — 값을 처음부터 다시 모은다")
-        return {}, seed_ways(league)
+            return {}
+        return s.get("b") or {}
     except (OSError, ValueError):
-        return seed(league, name), seed_ways(league)
+        return seed(league, name)
 
 
-def save_state(league, name, b, w):
+def save_state(league, name, b):
     os.makedirs(STATE_DIR, exist_ok=True)
     tmp = STATE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"league": league, "catalog": name, "b": b, "w": w}, f, ensure_ascii=False)
+        json.dump({"league": league, "catalog": name, "b": b}, f, ensure_ascii=False)
     os.replace(tmp, STATE)
 
 
@@ -504,8 +482,8 @@ def main():
 
     name, cat = catalog()
     api = Trade(cat["league"])
-    b, w = load_state(cat["league"], name)
-    print(f"{cat['league']} · 카탈로그 {name} · 이미 본 키 서판 {len(b)} · 경로석 {len(w)}")
+    b = load_state(cat["league"], name)
+    print(f"{cat['league']} · 카탈로그 {name} · 이미 본 키 {len(b)}")
 
     rates, rates_at, last_pub, dirty = seed_rates(), 0.0, 0.0, False
     while True:
@@ -522,37 +500,26 @@ def main():
         # 오래 안 본 것부터. 아직 한 번도 안 본 키가 먼저다.
         for q in (rep, deep):
             q.sort(key=lambda j: (b.get(j[0]) or [0])[0])
-        # 경로석은 60키뿐이라 서판에 섞어 돈다. 따로 돌리면 두 프로세스가 거래소 IP 한도를
-        # 나눠 쓰게 돼 서판 쪽이 그만큼 느려진다(DEPLOY.md 「경로석 시세」).
-        wj = sorted(ws.jobs(), key=lambda j: (w.get(j[0]) or [0])[0])
-        jobs = weave([("t",) + j for j in weave(rep, deep)], [("w",) + j for j in wj])
+        jobs = weave(rep, deep)
         if args.limit:
             jobs = jobs[:args.limit]
-        print(f"  서판 대표 {len(rep)} · 정밀 {len(deep)} · 경로석 {len(wj)} — 이번 바퀴 "
+        print(f"  대표 {len(rep)} · 정밀 {len(deep)} — 이번 바퀴 "
               f"{len(jobs)}키, {len(jobs) * args.gap / 3600:.1f}시간쯤 걸린다")
 
         def docs():
-            return {"tablet-prices.json": compose(cat, name, b, rates, rep, deep),
-                    "waystone-prices.json": ws.compose(cat["league"], w, rates,
-                                                       sum(1 for k, *_ in wj if w.get(k)))}
+            return {"tablet-prices.json": compose(cat, name, b, rates, rep, deep)}
 
         for n, job in enumerate(jobs, 1):
-            kind, key = job[0], job[1]
-            store = b if kind == "t" else w
+            key, mod, base, band = job
             try:
-                if kind == "t":
-                    _, key, mod, base, band = job
-                    rec, what = look(api, mod, base, band, rates), f"{mod['base']} {mod['text'][:28]}"
-                else:
-                    _, key, tier, parts = job
-                    rec = ws.look(api, (key, tier, parts), rates, sample)
-                    what = ws.label(tier, parts)
-                store[key], dirty = rec, True
-                save_state(cat["league"], name, b, w)
-                print(f"  [{n}/{len(jobs)}] {key} {what} · 매물 {rec[1]} · 중앙 {rec[4]}")
+                rec = look(api, mod, base, band, rates)
+                b[key], dirty = rec, True
+                save_state(cat["league"], name, b)
+                print(f"  [{n}/{len(jobs)}] {key} {mod['base']} {mod['text'][:28]} · "
+                      f"매물 {rec[1]} · 중앙 {rec[4]}")
             except RuntimeError as e:
-                old = store.get(key) or [int(time.time()), 0, 0, None, None, ""]
-                store[key] = old[:6] + [str(e)]     # 화면이 칸에 '오류' 를 띄운다
+                old = b.get(key) or [int(time.time()), 0, 0, None, None, ""]
+                b[key] = old[:6] + [str(e)]     # 화면이 칸에 '오류' 를 띄운다
                 dirty = True
                 print(f"  [{n}/{len(jobs)}] {key} 실패 — {e}")
 
