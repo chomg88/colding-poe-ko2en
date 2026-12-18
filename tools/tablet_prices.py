@@ -212,7 +212,7 @@ def query_for(mod, base, band):
 
 def sample(api, body, rates):
     """검색 한 번 + 상세 한 번. [본 시각, 매물 수, 값 낸 수, 최저, 중앙값, 검색id] 를
-    돌려준다. tools/waystone_prices.py 의 --probe 도 이 함수를 빌려 쓴다."""
+    돌려준다."""
     league = urllib.parse.quote(api.league)
     s = api.call(f"/api/trade2/search/poe2/{league}", body, "search")
     ids, qid, total = s.get("result") or [], s.get("id", ""), s.get("total", 0)

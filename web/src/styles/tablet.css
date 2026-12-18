@@ -99,7 +99,7 @@ a.tb-chip:hover{border-color:var(--accent); text-decoration:none}
   .tb-count{margin-left:0; width:100%}
 }
 
-/* 정규식 복사 — 행 끝 버튼과 표 위 통합 줄. 경로석의 .ws-rx 와 같은 결. */
+/* 정규식 복사 — 행 끝 버튼과 표 위 통합 줄. */
 .tb-acts{white-space:nowrap}
 .tb-rx{margin-left:6px; padding:2px 7px; font:inherit; font-size:.82em;
        color:var(--faint); background:transparent;

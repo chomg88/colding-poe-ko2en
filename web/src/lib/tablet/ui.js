@@ -266,7 +266,7 @@ export function mount(el) {
   function set(key, v) { S[key] = v; savePrefs(S); controls(); render(); }
 
   /** 클립보드. https 가 아니거나 권한이 막히면 writeText 가 없거나 던진다 — 그때는 숨은
-      textarea 로 물러선다(경로석 화면과 같다). */
+      textarea 로 물러선다. */
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch { /* 아래로 */ }
     try {
