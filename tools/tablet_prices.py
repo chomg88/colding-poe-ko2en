@@ -38,7 +38,7 @@ POE2 서판 시세 — 수집기.
     python3 tools/tablet_prices.py             # 계속 돌면서 30분마다 게시
     python3 tools/tablet_prices.py --no-push   # 파일만 만들고 올리지는 않는다
 """
-import argparse, glob, gzip, json, os, random, statistics, subprocess, sys, time
+import argparse, glob, gzip, json, os, random, socket, statistics, subprocess, sys, time
 import urllib.error, urllib.parse, urllib.request
 import waystone_prices as ws      # 경로석 구간표 — 같은 프로세스에서 섞어 돈다
 
@@ -161,7 +161,11 @@ class Trade:
                     time.sleep(5 * (attempt + 1))
                     continue
                 raise RuntimeError(f"HTTP {e.code}")
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+            # socket.timeout 을 따로 적는다 — 3.10 부터는 TimeoutError 의 다른 이름이지만
+            # 수집기가 도는 맥의 python3 은 3.9 라 거기서는 남남이다. 응답을 읽다 끊기면
+            # urllib 이 감싸 주지도 않아, 안 적으면 그대로 올라가 프로세스가 죽는다.
+            except (urllib.error.URLError, TimeoutError, socket.timeout,
+                    json.JSONDecodeError) as e:
                 if attempt == tries - 1:
                     raise RuntimeError(str(getattr(e, "reason", e))[:80])
                 time.sleep(5 * (attempt + 1))
